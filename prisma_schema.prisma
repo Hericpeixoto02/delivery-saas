@@ -1,0 +1,749 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  STORE_ADMIN
+  EMPLOYEE
+  DRIVER
+  CUSTOMER
+}
+
+enum StoreStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum OrderStatus {
+  NEW
+  ACCEPTED
+  PREPARING
+  READY
+  AWAITING_DRIVER
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELED
+}
+
+enum DeliveryType {
+  DELIVERY
+  PICKUP
+}
+
+enum PaymentMethod {
+  CASH
+  PIX
+  CARD
+  MERCADO_PAGO
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REFUNDED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELED
+  PAST_DUE
+  INCOMPLETE
+}
+
+enum DriverStatus {
+  AVAILABLE
+  ON_DELIVERY
+  UNAVAILABLE
+  OFFLINE
+}
+
+enum DeliveryStatus {
+  PENDING
+  ACCEPTED
+  IN_TRANSIT
+  COMPLETED
+  CANCELED
+}
+
+enum DeliveryMethod {
+  OWN_DRIVER
+  EXTERNAL_SERVICE
+}
+
+enum TemplateType {
+  MODERN_RESTAURANT
+  PIZZERIA
+  SNACK_BAR
+  BAKERY
+  BURGER_SHOP
+  CANDY_STORE
+  MODERN_DELIVERY
+}
+
+// ============================================================================
+// AUTH & USERS
+// ============================================================================
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  name      String?
+  phone     String?
+  role      UserRole @default(CUSTOMER)
+  
+  // Foreign Keys
+  storeId   String?
+  store     Store?   @relation("StoreAdmin", fields: [storeId], references: [id])
+  
+  // Relationships
+  employees      StoreEmployee[]
+  drivers        Driver[]
+  orders         Order[]
+  addresses      Address[]
+  notifications  Notification[]
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  // Indexes
+  @@index([email])
+  @@index([storeId])
+  @@index([role])
+}
+
+// ============================================================================
+// STORES & MULTI-TENANCY
+// ============================================================================
+
+model Store {
+  id              String   @id @default(cuid())
+  tenantId        String   @unique // Para multi-tenancy
+  
+  // Basic Info
+  name            String
+  fantasyName     String?
+  slug            String   @unique // Para URLs: https://platform.com/loja/slug
+  description     String?
+  
+  // Owner Info
+  adminId         String
+  admin           User     @relation("StoreAdmin", fields: [adminId], references: [id])
+  
+  ownerName       String?
+  ownerCPFCNPJ    String?
+  
+  // Contact
+  email           String?
+  phone           String?
+  whatsapp        String?
+  instagram       String?
+  
+  // Address
+  address         String?
+  addressNumber   String?
+  addressCity     String?
+  addressState    String?
+  addressZipCode  String?
+  
+  // Visual
+  logoUrl         String?
+  bannerUrl       String?
+  faviconUrl      String?
+  primaryColor    String?  @default("#000000")
+  secondaryColor  String?  @default("#FFFFFF")
+  
+  // Business
+  businessHours   BusinessHours?
+  template        TemplateType   @default(MODERN_RESTAURANT)
+  status          StoreStatus    @default(ACTIVE)
+  
+  // Payment Integration
+  mercadoPagoId   String?
+  mercadoPagoAccessToken String? // ENCRYPTED in production
+  
+  // Delivery Settings
+  deliveryMethod  DeliveryMethod @default(OWN_DRIVER)
+  deliveryFeeType String?        // "fixed", "by_neighborhood", "by_distance"
+  deliveryFeeFixed Float?
+  
+  // Subscription
+  subscriptionId  String?
+  subscription    Subscription?  @relation(fields: [subscriptionId], references: [id])
+  
+  // Relationships
+  products        Product[]
+  categories      Category[]
+  productAddons   ProductAddon[]
+  orders          Order[]
+  customers       Customer[]
+  drivers         Driver[]
+  deliveries      Delivery[]
+  employees       StoreEmployee[]
+  payments        Payment[]
+  settings        StoreSettings?
+  neighborhoods   Neighborhood[]
+  notifications   Notification[]
+  
+  // Timestamps
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  deletedAt       DateTime?
+
+  @@index([slug])
+  @@index([tenantId])
+  @@index([adminId])
+  @@index([status])
+}
+
+model StoreSettings {
+  id              String   @id @default(cuid())
+  storeId         String   @unique
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  // Appearance
+  headerColor     String?
+  footerColor     String?
+  
+  // Features
+  acceptPickup    Boolean  @default(true)
+  acceptDelivery  Boolean  @default(true)
+  minOrderValue   Float?
+  
+  // Notifications
+  notifyNewOrder  Boolean  @default(true)
+  notifyViaWhatsapp Boolean @default(false)
+  
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+  
+  updatedAt       DateTime @updatedAt
+
+  @@index([storeId])
+}
+
+model BusinessHours {
+  id              String   @id @default(cuid())
+  storeId         String   @unique
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  monday          String?  // "09:00-22:00"
+  tuesday         String?
+  wednesday       String?
+  thursday        String?
+  friday          String?
+  saturday        String?
+  sunday          String?
+  
+  isOpen          Boolean  @default(true)
+  closedMessage   String?
+  
+  updatedAt       DateTime @updatedAt
+
+  @@index([storeId])
+}
+
+// ============================================================================
+// EMPLOYEES & PERMISSIONS
+// ============================================================================
+
+model StoreEmployee {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  role            String   // "manager", "kitchen", "cashier"
+  canManageOrders Boolean  @default(true)
+  canManageProducts Boolean @default(false)
+  canManageDrivers Boolean @default(false)
+  
+  createdAt       DateTime @default(now())
+
+  @@unique([storeId, userId])
+  @@index([storeId])
+  @@index([userId])
+}
+
+// ============================================================================
+// PRODUCTS & CATEGORIES
+// ============================================================================
+
+model Category {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  name            String
+  description     String?
+  imageUrl        String?
+  order           Int      @default(0)
+  
+  products        Product[]
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([storeId, name])
+  @@index([storeId])
+}
+
+model Product {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  categoryId      String
+  category        Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  
+  name            String
+  description     String?
+  imageUrl        String?
+  
+  price           Float
+  promoPrice      Float?
+  
+  isAvailable     Boolean  @default(true)
+  order           Int      @default(0)
+  
+  addons          ProductAddon[]
+  orderItems      OrderItem[]
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([storeId])
+  @@index([categoryId])
+}
+
+model ProductAddon {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  productId       String?
+  product         Product? @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  name            String
+  price           Float
+  isRequired      Boolean  @default(false)
+  order           Int      @default(0)
+  
+  orderItemAddons OrderItemAddon[]
+  
+  createdAt       DateTime @default(now())
+
+  @@index([storeId])
+  @@index([productId])
+}
+
+// ============================================================================
+// CUSTOMERS & ADDRESSES
+// ============================================================================
+
+model Customer {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  name            String
+  email           String?
+  phone           String
+  
+  orders          Order[]
+  addresses       Address[]
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([storeId])
+  @@index([phone])
+}
+
+model Address {
+  id              String   @id @default(cuid())
+  
+  customerId      String?
+  customer        Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  street          String
+  number          String
+  complement      String?
+  neighborhood    String
+  city            String
+  state           String
+  zipCode         String
+  reference       String?
+  
+  orders          Order[]
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([customerId])
+  @@index([userId])
+}
+
+// ============================================================================
+// ORDERS & ITEMS
+// ============================================================================
+
+model Order {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  customerId      String?
+  customer        Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  
+  deliveryAddressId String?
+  deliveryAddress Address? @relation(fields: [deliveryAddressId], references: [id], onDelete: SetNull)
+  
+  // Order Info
+  orderNumber     String   @unique @default(cuid())
+  status          OrderStatus @default(NEW)
+  
+  // Delivery
+  deliveryType    DeliveryType @default(DELIVERY)
+  
+  // Pricing
+  subtotal        Float
+  deliveryFee     Float    @default(0)
+  discount        Float    @default(0)
+  total           Float
+  
+  // Payment
+  paymentMethod   PaymentMethod?
+  paymentStatus   PaymentStatus @default(PENDING)
+  paymentId       String?
+  payment         Payment? @relation(fields: [paymentId], references: [id])
+  
+  // Mercado Pago
+  mercadoPagoId   String?
+  
+  // Cash payment
+  needsChange     Boolean?
+  changeFor       Float?
+  
+  // Notes
+  customerNotes   String?
+  internalNotes   String?
+  
+  // Delivery
+  delivery        Delivery?
+  
+  // Items
+  items           OrderItem[]
+  
+  // Timestamps
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  acceptedAt      DateTime?
+  completedAt     DateTime?
+
+  @@index([storeId])
+  @@index([customerId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id              String   @id @default(cuid())
+  orderId         String
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  
+  productId       String
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  
+  quantity        Int
+  unitPrice       Float
+  subtotal        Float
+  notes           String?
+  
+  addons          OrderItemAddon[]
+  
+  createdAt       DateTime @default(now())
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+model OrderItemAddon {
+  id              String   @id @default(cuid())
+  orderItemId     String
+  orderItem       OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  
+  addonId         String
+  addon           ProductAddon @relation(fields: [addonId], references: [id], onDelete: Restrict)
+  
+  price           Float
+  
+  @@index([orderItemId])
+}
+
+// ============================================================================
+// PAYMENTS
+// ============================================================================
+
+model Payment {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  orderId         String
+  orders          Order[]
+  
+  mercadoPagoId   String?  @unique
+  
+  amount          Float
+  status          PaymentStatus @default(PENDING)
+  
+  paymentMethod   PaymentMethod
+  
+  // Response from Mercado Pago
+  externalId      String?
+  responseData    String?  // JSON stringified
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([storeId])
+  @@index([mercadoPagoId])
+  @@index([status])
+}
+
+// ============================================================================
+// DELIVERIES
+// ============================================================================
+
+model Driver {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  name            String
+  phone           String
+  cpf             String
+  photoUrl        String?
+  
+  vehicle         String?
+  licensePlate    String?
+  
+  status          DriverStatus @default(OFFLINE)
+  isActive        Boolean  @default(true)
+  
+  deliveries      Delivery[]
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([storeId, cpf])
+  @@index([storeId])
+  @@index([status])
+}
+
+model Delivery {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  orderId         String   @unique
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  
+  driverId        String?
+  driver          Driver?  @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  
+  status          DeliveryStatus @default(PENDING)
+  deliveryFeeEarned Float?
+  
+  acceptedAt      DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([storeId])
+  @@index([orderId])
+  @@index([driverId])
+  @@index([status])
+}
+
+model Neighborhood {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  name            String
+  deliveryFee     Float
+  
+  createdAt       DateTime @default(now())
+
+  @@unique([storeId, name])
+  @@index([storeId])
+}
+
+// ============================================================================
+// SUBSCRIPTIONS & PLANS (STRIPE)
+// ============================================================================
+
+model Plan {
+  id              String   @id @default(cuid())
+  
+  name            String   @unique
+  description     String?
+  price           Float    // em centavos: 12999 = R$ 129.99
+  billingCycle    Int      @default(30) // em dias
+  
+  // Features
+  maxProducts     Int?     // null = unlimited
+  maxOrders       Int?
+  maxDrivers      Int?
+  customDomain    Boolean  @default(false)
+  
+  stripePriceId   String?
+  
+  subscriptions   Subscription[]
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([stripePriceId])
+}
+
+model Subscription {
+  id              String   @id @default(cuid())
+  storeId         String   @unique
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  planId          String
+  plan            Plan     @relation(fields: [planId], references: [id])
+  
+  stripeCustomerId String?
+  stripeSubscriptionId String? @unique
+  
+  status          SubscriptionStatus @default(ACTIVE)
+  
+  currentPeriodStart DateTime?
+  currentPeriodEnd DateTime?
+  
+  trialEndsAt     DateTime?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  canceledAt      DateTime?
+
+  @@index([storeId])
+  @@index([stripeSubscriptionId])
+  @@index([status])
+}
+
+// ============================================================================
+// NOTIFICATIONS
+// ============================================================================
+
+model Notification {
+  id              String   @id @default(cuid())
+  
+  storeId         String?
+  store           Store?   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  type            String   // "new_order", "order_canceled", "payment_approved", etc
+  title           String
+  message         String
+  relatedId       String?  // ID do pedido, entrega, etc
+  relatedType     String?  // "order", "delivery", etc
+  
+  isRead          Boolean  @default(false)
+  readAt          DateTime?
+  
+  // Notification channels (para fase 2)
+  sentViaEmail    Boolean  @default(false)
+  sentViaWhatsapp Boolean  @default(false)
+  sentViaPush     Boolean  @default(false)
+  
+  createdAt       DateTime @default(now())
+
+  @@index([storeId])
+  @@index([userId])
+  @@index([type])
+  @@index([isRead])
+}
+
+// ============================================================================
+// TEMPLATES (Future)
+// ============================================================================
+
+model Template {
+  id              String   @id @default(cuid())
+  
+  name            String   @unique
+  description     String?
+  type            TemplateType
+  imageUrl        String?
+  
+  isActive        Boolean  @default(true)
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([type])
+}
+
+// ============================================================================
+// AUDIT LOGS (Security & Compliance)
+// ============================================================================
+
+model AuditLog {
+  id              String   @id @default(cuid())
+  
+  storeId         String?
+  userId          String?
+  
+  action          String   // "created", "updated", "deleted", "login"
+  entity          String   // "order", "product", "driver"
+  entityId        String
+  
+  changes         String?  // JSON stringified
+  ipAddress       String?
+  userAgent       String?
+  
+  createdAt       DateTime @default(now())
+
+  @@index([storeId])
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
